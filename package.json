@@ -9,13 +9,14 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
-    "test": "node --test test/util.test.js test/docs.test.js test/orders.test.js"
+    "test": "node --test test/util.test.js test/docs.test.js test/orders.test.js test/branding.test.js"
   },
   "dependencies": {
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "express": "^4.21.0",
     "express-rate-limit": "^7.4.0",
+    "fast-xml-parser": "^5.11.1",
     "firebase-admin": "^13.0.0",
     "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.2",

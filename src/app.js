@@ -19,6 +19,7 @@ import callRoutes from './routes/calls.js';
 import deviceRoutes from './routes/devices.js';
 import fileRoutes from './routes/files.js';
 import adminRoutes from './routes/admin.js';
+import brandingRoutes from './routes/branding.js';
 
 /** Builds the Express app (no database connection, no listening) so it can also be tested. */
 export function createApp() {
@@ -69,6 +70,7 @@ export function createApp() {
   app.use('/api/calls', callRoutes);
   app.use('/api/devices', deviceRoutes);
   app.use('/api/admin', adminRoutes);
+  app.use('/api', brandingRoutes);
   app.use('/api', fileRoutes); // /api/upload and /api/files/:key
 
   app.use('/api', (_req, res) => res.status(404).json({ error: 'NOT_FOUND' }));

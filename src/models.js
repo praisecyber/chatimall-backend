@@ -363,6 +363,12 @@ const appConfigSchema = new Schema({
     quietHoursEnd: { type: String, default: '07:00' },
     allowCriticalAlerts: { type: Boolean, default: true },
   },
+  branding: {
+    appName: { type: String, default: 'Chatimall' },
+    tagline: { type: String, default: 'Say it. Grow it.' },
+    logoUrl: { type: String, default: '' },
+    splashUrl: { type: String, default: '' },
+  },
   updatedAt: { type: Date, default: Date.now },
 });
 export const AppConfig = model('AppConfig', appConfigSchema);
