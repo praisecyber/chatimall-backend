@@ -17,8 +17,8 @@ const description = `
 REST + realtime API for the Chatimall app. The frontend talks to the backend **only** through this API.
 
 ### How to try it
-1. Call **POST /api/auth/otp/email/request** with a phone number and email, then **POST /api/auth/otp/email/verify** with the code sent by email.
-   In development, test numbers from \`TEST_PHONES\` (for example \`+15550001111\`, code \`123456\`) work without email.
+1. Sign in with a verified email using **POST /api/auth/email/otp/request** and **POST /api/auth/email/otp/verify**, or use the phone-plus-email endpoints **POST /api/auth/otp/email/request** and **POST /api/auth/otp/email/verify**. Both flows deliver codes by email.
+   In development, phone test numbers from \`TEST_PHONES\` (for example \`+15550001111\`, code \`123456\`) work without email delivery.
 2. Copy the \`token\` from the verify response, click **Authorize** (top right) and paste it.
 3. Every other endpoint is now usable with **Try it out**.
 
