@@ -2,10 +2,9 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { config } from '../config.js';
-import { EmailOtp, Otp, User } from '../models.js';
+import { EmailOtp, User } from '../models.js';
 import { signToken } from '../auth.js';
 import { disconnectPrimarySession } from '../realtime.js';
-import { checkPhoneVerification, sendSms, startPhoneVerification } from '../sms.js';
 import { sendEmailOtp } from '../email.js';
 import { privateProfileJson, serialize } from './_shared.js';
 import { hashOtp, normalizeEmail, normalizePhone, phoneEmailAccountConflict, safeEqual, wrap } from '../util.js';
@@ -14,7 +13,7 @@ const router = Router();
 const accountConflictMessages = {
   PHONE_ALREADY_USED: 'This phone number is already linked to a different email. Sign in using the email already linked to this number.',
   EMAIL_ALREADY_USED: 'This email is already linked to a different phone number. Use the email linked to this number or sign in using the phone linked to this email.',
-  PHONE_EMAIL_NOT_LINKED: 'This phone account has no verified email linked to it. Sign in with the existing phone verification method or contact support to link an email.',
+  PHONE_EMAIL_NOT_LINKED: 'This phone account has no verified email linked to it. Contact support to link a verified email before signing in.',
   ACCOUNT_DETAILS_MISMATCH: 'This phone number and email are already associated with different accounts.',
 };
 
@@ -24,56 +23,6 @@ function respondWithAccountConflict(res, conflict) {
     message: accountConflictMessages[conflict],
   });
 }
-
-/**
- * @openapi
- * /api/auth/otp/request:
- *   post:
- *     summary: Request a one-time code for phone login
- *     tags: [Auth]
- *     security: []
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required: [phone]
- *             properties:
- *               phone:
- *                 type: string
- *                 example: "+15551234567"
- *     responses:
- *       200:
- *         description: Code sent (dev_code is only returned in development mode)
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               properties:
- *                 ok: { type: boolean, example: true }
- *                 dev_code: { type: string, example: "123456" }
- *       400:
- *         description: Invalid phone number
- *         content:
- *           application/json:
- *             schema: { $ref: '#/components/schemas/Error' }
- *       429:
- *         description: Too many attempts
- *         content:
- *           application/json:
- *             schema: { $ref: '#/components/schemas/Error' }
- *       502:
- *         description: The SMS provider could not send the code
- *         content:
- *           application/json:
- *             schema: { $ref: '#/components/schemas/Error' }
- *       503:
- *         description: SMS delivery is not configured
- *         content:
- *           application/json:
- *             schema: { $ref: '#/components/schemas/Error' }
- */
 
 const limiter = rateLimit({
   windowMs: 60 * 60 * 1000,
@@ -98,168 +47,6 @@ const phoneRecoveryLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: 'RATE_LIMITED', message: 'Too many recovery attempts. Try again later.' },
 });
-
-router.post(
-  '/otp/request',
-  limiter,
-  wrap(async (req, res) => {
-    const phone = normalizePhone(req.body?.phone);
-    if (!phone) return res.status(400).json({ error: 'INVALID_PHONE', message: 'Enter a valid phone number with country code.' });
-
-    if (config.testPhones[phone]) return res.json({ ok: true }); // fixed-code test account, no SMS
-
-    const recent = await Otp.countDocuments({ phone, createdAt: { $gt: new Date(Date.now() - 3600 * 1000) } });
-    if (recent >= 5) {
-      return res.status(429).json({ error: 'RATE_LIMITED', message: 'Too many codes requested for this number. Try again in an hour.' });
-    }
-
-    const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
-    const otp = await Otp.create({
-      phone,
-      codeHash: hashOtp(config.jwtSecret, phone, code),
-      expiresAt: new Date(Date.now() + 5 * 60 * 1000),
-    });
-
-    try {
-      if (config.smsProvider === 'twilio-verify') {
-        await startPhoneVerification(phone);
-      } else {
-        await sendSms(phone, `Your Chatimall code is ${code}. It expires in 5 minutes.`);
-      }
-    } catch (err) {
-      await Otp.deleteOne({ _id: otp._id }).catch((cleanupError) => {
-        console.error('Could not remove an OTP after SMS delivery failed:', cleanupError);
-      });
-      if (err.message === 'SMS_NOT_CONFIGURED') {
-        console.error('[auth] SMS delivery is not configured.');
-        return res.status(503).json({
-          error: 'SMS_NOT_CONFIGURED',
-          message: 'Phone sign-in is temporarily unavailable. Please try again later.',
-        });
-      }
-      console.error('SMS failed:', err.message);
-      return res.status(502).json({
-        error: 'SMS_FAILED',
-        message: 'Could not send the SMS. Try again.',
-      });
-    }
-    res.json({ ok: true, ...(config.devOtpEcho && config.smsProvider !== 'twilio-verify' ? { dev_code: code } : {}) });
-  })
-);
-
-/**
- * @openapi
- * /api/auth/otp/verify:
- *   post:
- *     summary: Verify the one-time code and return a JWT
- *     description: Copy the returned `token`, click **Authorize** at the top of this page and paste it to unlock the other endpoints.
- *     tags: [Auth]
- *     security: []
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required: [phone, code]
- *             properties:
- *               phone:
- *                 type: string
- *                 example: "+15551234567"
- *               code:
- *                 type: string
- *                 example: "123456"
- *     responses:
- *       200:
- *         description: Login successful
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               properties:
- *                 token: { type: string, description: Send as "Authorization Bearer <token>" }
- *                 user: { $ref: '#/components/schemas/MyProfile' }
- *       400:
- *         description: Invalid input
- *         content:
- *           application/json:
- *             schema: { $ref: '#/components/schemas/Error' }
- *       401:
- *         description: Invalid or expired code
- *         content:
- *           application/json:
- *             schema: { $ref: '#/components/schemas/Error' }
- *       429:
- *         description: Too many wrong codes
- *         content:
- *           application/json:
- *             schema: { $ref: '#/components/schemas/Error' }
- */
-router.post(
-  '/otp/verify',
-  verifyLimiter,
-  wrap(async (req, res) => {
-    const phone = normalizePhone(req.body?.phone);
-    const code = String(req.body?.code ?? '').trim();
-    if (!phone || !/^\d{4,8}$/.test(code)) {
-      return res.status(400).json({ error: 'INVALID', message: 'Enter the code we sent you.' });
-    }
-
-    let ok = false;
-    const fixed = config.testPhones[phone];
-    if (fixed) {
-      ok = safeEqual(fixed, code);
-    } else if (config.smsProvider === 'twilio-verify') {
-      const otp = await Otp.findOne({ phone, expiresAt: { $gt: new Date() } }).sort({ createdAt: -1 });
-      if (otp) {
-        const updated = await Otp.findOneAndUpdate({ _id: otp._id, attempts: { $lt: 5 } }, { $inc: { attempts: 1 } }, { new: true });
-        if (!updated) {
-          return res.status(429).json({ error: 'TOO_MANY_ATTEMPTS', message: 'Too many wrong codes. Request a new one.' });
-        }
-        try {
-          ok = await checkPhoneVerification(phone, code);
-        } catch (err) {
-          console.error('Twilio Verify check failed:', err.message);
-          return res.status(502).json({ error: 'SMS_VERIFY_FAILED', message: 'Could not verify the SMS code. Try again.' });
-        }
-      }
-    } else {
-      const otp = await Otp.findOne({ phone, expiresAt: { $gt: new Date() } }).sort({ createdAt: -1 });
-      if (otp) {
-        // atomically count the attempt; give up after 5 wrong tries
-        const updated = await Otp.findOneAndUpdate({ _id: otp._id, attempts: { $lt: 5 } }, { $inc: { attempts: 1 } }, { new: true });
-        if (!updated) {
-          return res.status(429).json({ error: 'TOO_MANY_ATTEMPTS', message: 'Too many wrong codes. Request a new one.' });
-        }
-        ok = safeEqual(updated.codeHash, hashOtp(config.jwtSecret, phone, code));
-      }
-    }
-    if (!ok) return res.status(401).json({ error: 'BAD_CODE', message: 'That code is incorrect or has expired.' });
-
-    const user = await User.findOneAndUpdate(
-      { phone },
-      { $setOnInsert: { phone } },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
-    );
-    user.phoneVerifiedAt = new Date();
-    if (user.settings?.security?.twoFactorAuth) {
-      const pin = String(req.body?.pin ?? '').trim();
-      if (!/^\d{6,12}$/.test(pin)) {
-        return res.status(428).json({ error: 'SECOND_FACTOR_REQUIRED', message: 'Enter your account security PIN.' });
-      }
-      const expected = user.twoFactorPinHash ?? await User.findById(user._id).select('+twoFactorPinHash').then((record) => record?.twoFactorPinHash);
-      if (!expected || !safeEqual(expected, hashOtp(config.jwtSecret, phone, `two-factor:${pin}`))) {
-        return res.status(401).json({ error: 'BAD_SECOND_FACTOR', message: 'The account security PIN is incorrect.' });
-      }
-    }
-    const sessionId = crypto.randomUUID();
-    user.activeSessionId = sessionId;
-    await user.save();
-    disconnectPrimarySession(String(user._id));
-    await Otp.deleteMany({ phone });
-    res.json({ token: signToken(user._id, null, sessionId), user: privateProfileJson(user) });
-  })
-);
 
 /**
  * @openapi

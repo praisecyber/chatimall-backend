@@ -302,6 +302,19 @@
 
 /**
  * @openapi
+ * /api/me/security/two-factor/request:
+ *   post:
+ *     summary: Send a two-step verification code to the verified email
+ *     tags: [Profile]
+ *     responses:
+ *       200: { description: Email verification code sent }
+ *       400: { $ref: '#/components/responses/BadRequest' }
+ *       401: { $ref: '#/components/responses/Unauthorized' }
+ *       429: { description: Too many verification code requests }
+ */
+
+/**
+ * @openapi
  * /api/me/security/two-factor:
  *   post:
  *     summary: Enable or disable two-step verification
@@ -315,7 +328,7 @@
  *             required: [enabled, code]
  *             properties:
  *               enabled: { type: boolean }
- *               code: { type: string, description: Fresh SMS verification code }
+ *               code: { type: string, description: Fresh email verification code }
  *               pin: { type: string, description: Required when enabling; 6 to 12 digits }
  *               current_pin: { type: string, description: Required when disabling }
  *     responses:

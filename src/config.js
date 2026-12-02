@@ -15,10 +15,6 @@ const need = (keys) => {
 };
 
 const nodeEnv = (process.env.NODE_ENV || 'development').toLowerCase();
-const smsProvider = process.env.SMS_PROVIDER || 'webhook';
-if (!['webhook', 'twilio', 'twilio-verify', 'termii'].includes(smsProvider)) {
-  throw new Error('SMS_PROVIDER must be "webhook", "twilio", "twilio-verify", or "termii".');
-}
 const emailProvider = process.env.EMAIL_PROVIDER || 'webhook';
 if (!['webhook', 'resend'].includes(emailProvider)) {
   throw new Error('EMAIL_PROVIDER must be either "webhook" or "resend".');
@@ -79,18 +75,6 @@ export const config = {
   mongoUri,
   jwtSecret,
   clientOrigins: computedClientOrigins,
-  smsProvider,
-  smsWebhookUrl: process.env.SMS_WEBHOOK_URL || '',
-  smsWebhookToken: process.env.SMS_WEBHOOK_TOKEN || '',
-  termiiApiKey: process.env.TERMII_API_KEY || '',
-  termiiSenderId: process.env.TERMII_SENDER_ID || '',
-  twilioAccountSid: process.env.TWILIO_ACCOUNT_SID || '',
-  twilioAuthToken: process.env.TWILIO_AUTH_TOKEN || '',
-  twilioApiKeySid: process.env.TWILIO_API_KEY_SID || '',
-  twilioApiKeySecret: process.env.TWILIO_API_KEY_SECRET || '',
-  twilioFromNumber: process.env.TWILIO_FROM_NUMBER || '',
-  twilioMessagingServiceSid: process.env.TWILIO_MESSAGING_SERVICE_SID || '',
-  twilioVerifyServiceSid: process.env.TWILIO_VERIFY_SERVICE_SID || '',
   emailWebhookUrl: process.env.EMAIL_WEBHOOK_URL || '',
   emailWebhookToken: process.env.EMAIL_WEBHOOK_TOKEN || '',
   emailProvider,

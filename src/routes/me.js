@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
-import { Conversation, EmailOtp, Message, Otp, User } from '../models.js';
+import { Conversation, EmailOtp, Message, User } from '../models.js';
 import { requireAuth } from '../auth.js';
 import { config } from '../config.js';
 import { sendEmailOtp } from '../email.js';
@@ -349,103 +349,6 @@ router.post(
 
 /**
  * @openapi
- * /api/me/phone:
- *   patch:
- *     summary: Change the signed-in user's phone number
- *     description: Legacy SMS verification endpoint. The app confirms phone numbers by email through /api/me/phone/email/request and /api/me/phone/email/verify.
- *     tags: [Profile]
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required: [phone, code]
- *             properties:
- *               phone: { type: string, example: "+15551234567" }
- *               code: { type: string, example: "123456" }
- *               pin: { type: string, description: Required when two-step verification is enabled }
- *     responses:
- *       200: { description: Phone number updated }
- *       400: { description: Invalid phone number or verification code }
- *       401: { description: Invalid code or security PIN }
- *       409: { description: Phone number is already in use }
- */
-router.patch(
-  '/phone',
-  wrap(async (req, res) => {
-    const phone = normalizePhone(req.body?.phone);
-    const code = String(req.body?.code ?? '').trim();
-    const pin = String(req.body?.pin ?? '').trim();
-    if (!phone || !/^\d{4,8}$/.test(code)) {
-      return res.status(400).json({ error: 'INVALID_PHONE_CHANGE', message: 'Enter a valid phone number and SMS code.' });
-    }
-
-    const user = await User.findById(req.userId)
-      .select('+twoFactorPinHash phone phoneVerifiedAt settings.security.twoFactorAuth')
-      .lean();
-    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED' });
-    if (phone === user.phone && user.phoneVerifiedAt) {
-      return res.status(400).json({ error: 'PHONE_UNCHANGED', message: 'That phone number is already verified.' });
-    }
-
-    if (await User.exists({ phone, _id: { $ne: req.userId } })) {
-      return res.status(409).json({ error: 'PHONE_IN_USE', message: 'That phone number is already linked to an account.' });
-    }
-
-    let validCode = false;
-    const fixedCode = config.testPhones[phone];
-    if (fixedCode) {
-      validCode = safeEqual(fixedCode, code);
-    } else {
-      const otp = await Otp.findOne({ phone, expiresAt: { $gt: new Date() } }).sort({ createdAt: -1 });
-      if (otp) {
-        const updatedOtp = await Otp.findOneAndUpdate(
-          { _id: otp._id, attempts: { $lt: 5 } },
-          { $inc: { attempts: 1 } },
-          { new: true }
-        );
-        if (!updatedOtp) {
-          return res.status(429).json({ error: 'TOO_MANY_ATTEMPTS', message: 'Too many wrong codes. Request a new one.' });
-        }
-        validCode = safeEqual(updatedOtp.codeHash, hashOtp(config.jwtSecret, phone, code));
-      }
-    }
-    if (!validCode) return res.status(401).json({ error: 'BAD_CODE', message: 'That code is incorrect or has expired.' });
-
-    const update = { phone, phoneVerifiedAt: new Date() };
-    if (user.settings?.security?.twoFactorAuth) {
-      if (!/^\d{6,12}$/.test(pin) || !user.twoFactorPinHash
-        || !safeEqual(user.twoFactorPinHash, hashOtp(config.jwtSecret, user.phone, `two-factor:${pin}`))) {
-        return res.status(401).json({ error: 'BAD_PIN', message: 'Enter your current 6 to 12 digit security PIN.' });
-      }
-      update.twoFactorPinHash = hashOtp(config.jwtSecret, phone, `two-factor:${pin}`);
-    }
-
-    let updatedUser;
-    try {
-      updatedUser = await User.findOneAndUpdate(
-        { _id: req.userId, phone: user.phone },
-        { $set: update },
-        { new: true, runValidators: true }
-      ).lean();
-    } catch (error) {
-      if (error?.code === 11000) {
-        return res.status(409).json({ error: 'PHONE_IN_USE', message: 'That phone number is already linked to an account.' });
-      }
-      throw error;
-    }
-    if (!updatedUser) {
-      return res.status(409).json({ error: 'PHONE_CHANGED', message: 'Your phone number changed in another session. Refresh and try again.' });
-    }
-
-    await Otp.deleteMany({ phone });
-    res.json(privateProfileJson(updatedUser));
-  })
-);
-
-/**
- * @openapi
  * /api/me/email/request:
  *   post:
  *     summary: Send a verification code to an email to link it to the signed-in account
@@ -587,6 +490,52 @@ router.post(
 );
 
 router.post(
+  '/security/two-factor/request',
+  emailLinkLimiter,
+  wrap(async (req, res) => {
+    const user = await User.findById(req.userId).select('email emailVerifiedAt').lean();
+    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED' });
+    if (!user.email || !user.emailVerifiedAt) {
+      return res.status(400).json({ error: 'VERIFIED_EMAIL_REQUIRED', message: 'Verify an email address before enabling two-factor authentication.' });
+    }
+
+    const recent = await EmailOtp.countDocuments({
+      user: req.userId,
+      purpose: 'security',
+      createdAt: { $gt: new Date(Date.now() - 60 * 60 * 1000) },
+    });
+    if (recent >= 5) {
+      return res.status(429).json({ error: 'RATE_LIMITED', message: 'Too many codes requested. Try again in an hour.' });
+    }
+
+    const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+    const otp = await EmailOtp.create({
+      email: user.email,
+      user: req.userId,
+      purpose: 'security',
+      codeHash: hashOtp(config.jwtSecret, `${req.userId}:${user.email}:security`, code),
+      expiresAt: new Date(Date.now() + 5 * 60 * 1000),
+    });
+    try {
+      await sendEmailOtp(user.email, code);
+    } catch (err) {
+      await EmailOtp.deleteOne({ _id: otp._id }).catch((cleanupError) => {
+        console.error('Could not remove a security OTP after email delivery failed:', cleanupError);
+      });
+      if (err.message === 'EMAIL_NOT_CONFIGURED') {
+        return res.status(503).json({
+          error: 'EMAIL_NOT_CONFIGURED',
+          message: 'Email verification is temporarily unavailable. Please try again later.',
+        });
+      }
+      console.error('Security email OTP delivery failed:', err.message);
+      return res.status(502).json({ error: 'EMAIL_FAILED', message: 'Could not send the verification email. Try again.' });
+    }
+    return res.json({ ok: true, ...(config.devOtpEcho ? { dev_code: code } : {}) });
+  })
+);
+
+router.post(
   '/security/two-factor',
   wrap(async (req, res) => {
     const enabled = req.body?.enabled;
@@ -600,37 +549,44 @@ router.post(
       return res.status(400).json({ error: 'INVALID_PIN', message: 'Choose a 6 to 12 digit PIN.' });
     }
 
-    const user = await User.findById(req.userId).select('+twoFactorPinHash phone').lean();
+    const user = await User.findById(req.userId).select('+twoFactorPinHash phone email emailVerifiedAt').lean();
     if (!user) return res.status(401).json({ error: 'UNAUTHORIZED' });
+    if (!user.email || !user.emailVerifiedAt) {
+      return res.status(400).json({ error: 'VERIFIED_EMAIL_REQUIRED', message: 'Verify an email address before enabling two-factor authentication.' });
+    }
+    const identity = user.phone ?? user.email;
     if (!enabled) {
       if (!user.twoFactorPinHash || !/^\d{6,12}$/.test(currentPin)
-        || !safeEqual(user.twoFactorPinHash, hashOtp(config.jwtSecret, user.phone, `two-factor:${currentPin}`))) {
+        || !safeEqual(user.twoFactorPinHash, hashOtp(config.jwtSecret, identity, `two-factor:${currentPin}`))) {
         return res.status(401).json({ error: 'BAD_PIN', message: 'Current PIN is incorrect.' });
       }
     }
 
-    let validCode = false;
-    const fixedCode = config.testPhones[user.phone];
-    if (fixedCode) {
-      validCode = safeEqual(fixedCode, code);
-    } else {
-      const otp = await Otp.findOne({ phone: user.phone, expiresAt: { $gt: new Date() } }).sort({ createdAt: -1 });
-      if (otp) {
-        const updated = await Otp.findOneAndUpdate(
-          { _id: otp._id, attempts: { $lt: 5 } },
-          { $inc: { attempts: 1 } },
-          { new: true }
-        );
-        validCode = Boolean(updated && safeEqual(updated.codeHash, hashOtp(config.jwtSecret, user.phone, code)));
+    const otp = await EmailOtp.findOne({
+      user: req.userId,
+      email: user.email,
+      purpose: 'security',
+      expiresAt: { $gt: new Date() },
+    }).sort({ createdAt: -1 });
+    let updatedOtp = null;
+    if (otp) {
+      updatedOtp = await EmailOtp.findOneAndUpdate(
+        { _id: otp._id, attempts: { $lt: 5 } },
+        { $inc: { attempts: 1 } },
+        { new: true }
+      );
+      if (!updatedOtp) {
+        return res.status(429).json({ error: 'TOO_MANY_ATTEMPTS', message: 'Too many wrong codes. Request a new one.' });
       }
     }
-    if (!validCode) return res.status(401).json({ error: 'BAD_CODE', message: 'The SMS code is incorrect or expired.' });
+    if (!updatedOtp || !safeEqual(updatedOtp.codeHash, hashOtp(config.jwtSecret, `${req.userId}:${user.email}:security`, code))) {
+      return res.status(401).json({ error: 'BAD_CODE', message: 'The email code is incorrect or expired.' });
+    }
 
-    await Otp.deleteMany({ phone: user.phone });
+    await EmailOtp.deleteMany({ user: req.userId, purpose: 'security' });
     const update = {
       'settings.security.twoFactorAuth': enabled,
-      twoFactorPinHash: enabled ? hashOtp(config.jwtSecret, user.phone, `two-factor:${pin}`) : null,
-      phoneVerifiedAt: new Date(),
+      twoFactorPinHash: enabled ? hashOtp(config.jwtSecret, identity, `two-factor:${pin}`) : null,
     };
     await User.updateOne({ _id: req.userId }, { $set: update });
     res.json({ ok: true, enabled });

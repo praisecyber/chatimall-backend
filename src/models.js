@@ -63,21 +63,11 @@ const userSchema = new Schema(
   { timestamps: { createdAt: true, updatedAt: false } }
 );
 
-const otpSchema = new Schema({
-  phone: { type: String, required: true },
-  codeHash: { type: String, required: true },
-  attempts: { type: Number, default: 0 },
-  createdAt: { type: Date, default: Date.now },
-  expiresAt: { type: Date, required: true },
-});
-otpSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 }); // Mongo deletes expired codes itself
-otpSchema.index({ phone: 1, createdAt: -1 });
-
 const emailOtpSchema = new Schema({
   email: { type: String, required: true, lowercase: true, trim: true },
   phone: { type: String },
   user: ref('User'),
-  purpose: { type: String, enum: ['login', 'link', 'phone-login', 'phone-change', 'phone-recovery'], required: true },
+  purpose: { type: String, enum: ['login', 'link', 'phone-login', 'phone-change', 'phone-recovery', 'security'], required: true },
   codeHash: { type: String, required: true },
   attempts: { type: Number, default: 0 },
   createdAt: { type: Date, default: Date.now },
@@ -329,7 +319,6 @@ orderSchema.index({ buyer: 1, createdAt: -1 });
 orderSchema.index({ seller: 1, createdAt: -1 });
 
 export const User = model('User', userSchema);
-export const Otp = model('Otp', otpSchema);
 export const EmailOtp = model('EmailOtp', emailOtpSchema);
 export const LinkedDevice = model('LinkedDevice', linkedDeviceSchema);
 export const DeviceLinkRequest = model('DeviceLinkRequest', deviceLinkRequestSchema);

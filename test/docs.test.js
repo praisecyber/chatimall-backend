@@ -76,10 +76,8 @@ test('every $ref in the spec points to something that exists', () => {
 test('public endpoints have no lock, private ones need the bearer token', () => {
   for (const [method, path] of [
     ['get', '/'],
-    ['post', '/api/auth/otp/request'],
-    ['post', '/api/auth/otp/verify'],
-    ['post', '/api/auth/otp/email/request'],
-    ['post', '/api/auth/otp/email/verify'],
+    ['post', '/api/auth/email/otp/request'],
+    ['post', '/api/auth/email/otp/verify'],
     ['post', '/api/auth/phone/recovery/request'],
     ['post', '/api/auth/phone/recovery/verify'],
     ['get', '/api/health'],

@@ -11,7 +11,6 @@ import {
   LinkedDevice,
   Listing,
   Message,
-  Otp,
   StarredMessage,
   Status,
   SupportTicket,
@@ -95,7 +94,7 @@ export async function resetNonAdminData() {
 
   const [messageResult, starResult, deletedStatuses, statusViewResult, callResult, followResult, postResult, listingResult,
     watchResult, ticketResult, tokenResult, linkedDeviceResult, tiktokStateResult, tiktokResult,
-    emailOtpResult, otpResult, deviceLinkResult] = await Promise.all([
+    emailOtpResult, deviceLinkResult] = await Promise.all([
     Message.updateMany(
       { 'reports.user': { $in: userIds } },
       { $pull: { reports: { user: { $in: userIds } } } }
@@ -150,7 +149,6 @@ export async function resetNonAdminData() {
         ...(deletedEmails.length ? [{ email: { $in: deletedEmails } }] : []),
       ],
     }),
-    Otp.deleteMany({ phone: { $in: deletedPhones } }),
     DeviceLinkRequest.deleteMany({
       $or: [
         { user: { $in: userIds } },
@@ -241,7 +239,7 @@ export async function resetNonAdminData() {
     deletedLinkedDevices: count(linkedDeviceResult),
     deletedTikTokConnections: count(tiktokResult),
     deletedTikTokOAuthStates: count(tiktokStateResult),
-    deletedOtpRecords: count(emailOtpResult) + count(otpResult),
+    deletedOtpRecords: count(emailOtpResult),
     deletedDeviceLinkRequests: count(deviceLinkResult),
   };
 }
