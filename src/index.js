@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { config } from './config.js';
 import { createApp } from './app.js';
 import { attachSocket } from './socket.js';
+import { startSocialScheduler } from './social/scheduler.js';
 
 async function main() {
   await mongoose.connect(config.mongoUri);
@@ -17,6 +18,9 @@ async function main() {
   const { app, origin } = createApp();
   const server = http.createServer(app);
   attachSocket(server, origin);
+
+  // Background worker that publishes Social posts at their scheduled time.
+  startSocialScheduler();
 
   server.listen(config.port, () => {
     console.log(`Chatimall server listening on :${config.port}`);

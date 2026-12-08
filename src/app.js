@@ -20,6 +20,7 @@ import deviceRoutes from './routes/devices.js';
 import fileRoutes from './routes/files.js';
 import adminRoutes from './routes/admin.js';
 import brandingRoutes from './routes/branding.js';
+import socialRoutes from './routes/social.js';
 
 /** Builds the Express app (no database connection, no listening) so it can also be tested. */
 export function createApp() {
@@ -66,6 +67,7 @@ export function createApp() {
   app.use('/api/listings', listingRoutes);
   app.use('/api/orders', orderRoutes);
   app.use('/api/status', statusRoutes);
+  app.use('/api/social', socialRoutes);
   app.use('/api/channels', channelRoutes);
   app.use('/api/calls', callRoutes);
   app.use('/api/devices', deviceRoutes);

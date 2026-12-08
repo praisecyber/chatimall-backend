@@ -318,6 +318,49 @@ const orderSchema = new Schema({
 orderSchema.index({ buyer: 1, createdAt: -1 });
 orderSchema.index({ seller: 1, createdAt: -1 });
 
+/* ===================== SOCIAL NETWORK (cross-posting) ===================== */
+// One post the user writes once and sends to several networks at a planned time.
+// Per-network rows (`targets`) carry an independent on/off switch and caption override, so
+// turning a network off — or one network failing — never affects the others.
+const socialTargetSchema = new Schema(
+  {
+    platformId: {
+      type: String,
+      enum: ['x', 'facebook', 'instagram', 'tiktok', 'linkedin', 'youtube', 'whatsapp'],
+      required: true,
+    },
+    enabled: { type: Boolean, default: true },
+    caption: { type: String, default: '' }, // per-network override; blank falls back to `text`
+    status: { type: String, enum: ['pending', 'published', 'failed', 'skipped'], default: 'pending' },
+    error: { type: String, default: null },
+    remoteId: { type: String, default: null },
+    remoteUrl: { type: String, default: null },
+    publishedAt: { type: Date, default: null },
+  },
+  { _id: false }
+);
+
+const socialPostSchema = new Schema({
+  user: ref('User', { required: true }),
+  text: { type: String, default: '', maxlength: 5000 },
+  mediaType: { type: String, enum: ['text', 'image', 'video'], default: 'text' },
+  mediaName: { type: String, default: null },
+  mediaUrl: { type: String, default: null },
+  videoFormat: { type: String, enum: ['9:16', '16:9', '1:1', '4:5'], default: '9:16' },
+  targets: { type: [socialTargetSchema], default: [] },
+  scheduledAt: { type: Date, default: null }, // null on a draft; the time the worker publishes at
+  status: { type: String, enum: ['draft', 'scheduled', 'publishing', 'published', 'partial', 'failed'], default: 'draft' },
+  autoRetry: { type: Boolean, default: false },
+  attempts: { type: Number, default: 0 },
+  lastError: { type: String, default: null },
+  publishedAt: { type: Date, default: null },
+  createdAt: { type: Date, default: Date.now },
+  updatedAt: { type: Date, default: Date.now },
+});
+socialPostSchema.index({ user: 1, createdAt: -1 });
+// The scheduler's work queue: everything scheduled and due, oldest first.
+socialPostSchema.index({ status: 1, scheduledAt: 1 });
+
 export const User = model('User', userSchema);
 export const EmailOtp = model('EmailOtp', emailOtpSchema);
 export const LinkedDevice = model('LinkedDevice', linkedDeviceSchema);
@@ -337,6 +380,7 @@ export const TikTokOAuthState = model('TikTokOAuthState', tiktokOAuthStateSchema
 export const TikTokConnection = model('TikTokConnection', tiktokConnectionSchema);
 export const Listing = model('Listing', listingSchema);
 export const Order = model('Order', orderSchema);
+export const SocialPost = model('SocialPost', socialPostSchema);
 
 const appConfigSchema = new Schema({
   key: { type: String, required: true, unique: true },

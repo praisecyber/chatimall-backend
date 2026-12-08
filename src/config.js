@@ -103,6 +103,21 @@ export const config = {
   opayCancelUrl: process.env.OPAY_CANCEL_URL || '',
   // Shown to whoever settles the seller payout by hand after an escrow release.
   opayPayoutNote: process.env.OPAY_PAYOUT_NOTE || '',
+  // ---- Social cross-posting (all optional) ----
+  // Empty credentials just mean Chatimall can't publish to that network yet — the server still
+  // boots and the scheduler keeps running. Fill these in as each platform's app is approved.
+  socialSchedulerEnabled: process.env.SOCIAL_SCHEDULER_ENABLED !== 'false',
+  socialSchedulerIntervalMs: Number(process.env.SOCIAL_SCHEDULER_INTERVAL_MS || 30_000),
+  // Dry-run: pretend every network is connected and mark posts published without calling any API.
+  // Dev/testing only — never enable in production.
+  socialSimulate: process.env.SOCIAL_SIMULATE === 'true' && nodeEnv !== 'production',
+  socialMaxAttempts: Number(process.env.SOCIAL_MAX_ATTEMPTS || 3),
+  socialRetryDelayMs: Number(process.env.SOCIAL_RETRY_DELAY_MS || 5 * 60_000),
+  socialX: { clientId: process.env.X_CLIENT_ID || '', clientSecret: process.env.X_CLIENT_SECRET || '' },
+  socialMeta: { appId: process.env.META_APP_ID || '', appSecret: process.env.META_APP_SECRET || '' },
+  socialLinkedin: { clientId: process.env.LINKEDIN_CLIENT_ID || '', clientSecret: process.env.LINKEDIN_CLIENT_SECRET || '' },
+  socialGoogle: { clientId: process.env.GOOGLE_CLIENT_ID || '', clientSecret: process.env.GOOGLE_CLIENT_SECRET || '' },
+  socialWhatsapp: { token: process.env.WHATSAPP_TOKEN || '', phoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID || '' },
 };
 
 /** True only when the OPay merchant id and both keys are present — i.e. we can actually take an order. */

@@ -65,6 +65,7 @@ const options = {
       { name: 'Marketplace' },
       { name: 'Orders' },
       { name: 'Status' },
+      { name: 'Social' },
       { name: 'Channels' },
       { name: 'Calls' },
       { name: 'Devices' },
