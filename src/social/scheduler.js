@@ -1,6 +1,9 @@
 import { config } from '../config.js';
 import { SocialPost } from '../models.js';
 import { PLATFORM_META, isPlatform } from './platforms.js';
+import { getAdapter } from './adapters/index.js';
+import { findConnection, freshAccessToken } from './connections.js';
+import { SocialApiError } from './http.js';
 
 const MAX_BATCH = 20; // how many due posts one tick will publish
 const STUCK_AFTER_MS = 10 * 60 * 1000; // a 'publishing' row older than this was interrupted
@@ -39,8 +42,10 @@ export function platformConfigured(platformId) {
 }
 
 /**
- * Delivers one target to its network. This is the single seam every real platform API will plug
- * into — nothing else in the scheduler needs to know how X, Meta, or TikTok differ.
+ * Delivers one target to its network by delegating to that network's adapter (see
+ * ./adapters/index.js). Nothing else in the scheduler needs to know how X, Meta, or TikTok differ:
+ * every adapter exposes the same `publish({ connection, accessToken, text, caption, mediaUrl,
+ * mediaType })` and returns `{ remoteId, remoteUrl }` (or throws a SocialApiError).
  *
  * Returns `{ ok: true, remoteId, remoteUrl }` on success, or `{ ok: false, error, message }`.
  */
@@ -52,13 +57,44 @@ async function publishTarget(post, target) {
     return { ok: true, remoteId, remoteUrl: `https://example.invalid/${target.platformId}/${remoteId}` };
   }
 
-  if (!platformConfigured(target.platformId)) {
-    return { ok: false, error: 'NOT_CONFIGURED', message: `${meta.label} is not connected on this server yet.` };
+  const adapter = getAdapter(target.platformId);
+  if (!adapter) {
+    return { ok: false, error: 'NOT_IMPLEMENTED', message: `${meta.label} publishing is not available yet.` };
+  }
+  if (!adapter.configured()) {
+    return { ok: false, error: 'NOT_CONFIGURED', message: `${meta.label} is not configured on this server yet.` };
   }
 
-  // Keys are present but no live posting adapter has been built for this network yet.
-  // "Real platform connections" replaces this branch with the actual API call.
-  return { ok: false, error: 'NOT_IMPLEMENTED', message: `${meta.label} publishing is not available yet.` };
+  // A post goes out as whoever linked this network — so there must be a live connection for this user.
+  const connection = await findConnection(post.user, target.platformId);
+  if (!connection) {
+    return {
+      ok: false,
+      error: 'NOT_CONNECTED',
+      message: `${meta.label} is not connected. Link your account in Chatimall first.`,
+    };
+  }
+
+  try {
+    const accessToken = await freshAccessToken(connection);
+    const result = await adapter.publish({
+      connection,
+      accessToken,
+      text: post.text,
+      caption: target.caption || post.text,
+      mediaUrl: post.mediaUrl,
+      mediaType: post.mediaType,
+    });
+    return { ok: true, remoteId: result?.remoteId ?? null, remoteUrl: result?.remoteUrl ?? null };
+  } catch (error) {
+    if (error instanceof SocialApiError) {
+      return { ok: false, error: error.code || 'PUBLISH_FAILED', message: error.message };
+    }
+    if (error.status === 401) {
+      return { ok: false, error: 'RECONNECT_REQUIRED', message: error.message };
+    }
+    return { ok: false, error: 'PUBLISH_FAILED', message: error.message || `${meta.label} publishing failed.` };
+  }
 }
 
 /** Publishes every still-pending target of one post and rolls the per-network results into one status. */

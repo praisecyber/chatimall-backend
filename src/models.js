@@ -382,6 +382,45 @@ export const Listing = model('Listing', listingSchema);
 export const Order = model('Order', orderSchema);
 export const SocialPost = model('SocialPost', socialPostSchema);
 
+/* =============== SOCIAL ACCOUNT CONNECTIONS (per-user OAuth) =============== */
+// One row per network a user has linked. Tokens are stored encrypted (see src/social/crypto.js).
+// `extra` holds whatever that network needs beyond a token — e.g. a Facebook Page id, an
+// Instagram business-account id, a YouTube channel id — so publishing needs no extra lookups.
+const socialConnectionSchema = new Schema({
+  user: ref('User', { required: true }),
+  platformId: {
+    type: String,
+    enum: ['x', 'facebook', 'instagram', 'tiktok', 'linkedin', 'youtube', 'whatsapp'],
+    required: true,
+  },
+  externalAccountId: { type: String, default: '' }, // the id on the network (person/page/channel)
+  displayName: { type: String, default: '' },
+  avatarUrl: { type: String, default: null },
+  scopes: { type: [String], default: [] },
+  accessToken: { type: String, default: '' }, // encrypted
+  refreshToken: { type: String, default: '' }, // encrypted
+  accessTokenExpiresAt: { type: Date, default: null },
+  refreshTokenExpiresAt: { type: Date, default: null },
+  extra: { type: Schema.Types.Mixed, default: {} },
+  connectedAt: { type: Date, default: Date.now },
+  updatedAt: { type: Date, default: Date.now },
+});
+socialConnectionSchema.index({ user: 1, platformId: 1 }, { unique: true });
+
+// Short-lived rows that tie an OAuth "start" to its callback, so a stranger can't complete a
+// connection for someone else. Auto-deleted by Mongo once expired.
+const socialOAuthStateSchema = new Schema({
+  stateHash: { type: String, required: true, unique: true },
+  user: ref('User', { required: true }),
+  platformId: { type: String, required: true },
+  codeVerifier: { type: String, default: null }, // PKCE (X, etc.)
+  expiresAt: { type: Date, required: true },
+});
+socialOAuthStateSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+
+export const SocialConnection = model('SocialConnection', socialConnectionSchema);
+export const SocialOAuthState = model('SocialOAuthState', socialOAuthStateSchema);
+
 const appConfigSchema = new Schema({
   key: { type: String, required: true, unique: true },
   fileSharingLimitMb: { type: Number, default: 50 },

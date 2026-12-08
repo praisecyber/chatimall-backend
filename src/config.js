@@ -118,6 +118,21 @@ export const config = {
   socialLinkedin: { clientId: process.env.LINKEDIN_CLIENT_ID || '', clientSecret: process.env.LINKEDIN_CLIENT_SECRET || '' },
   socialGoogle: { clientId: process.env.GOOGLE_CLIENT_ID || '', clientSecret: process.env.GOOGLE_CLIENT_SECRET || '' },
   socialWhatsapp: { token: process.env.WHATSAPP_TOKEN || '', phoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID || '' },
+  // ---- Social account connections (per-user OAuth) ----
+  // Base64 32-byte key used to encrypt the social tokens we store. Generate with:
+  //   node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+  // Without it, users simply can't connect accounts (publishing reports NOT_CONFIGURED).
+  socialTokenEncryptionKey: process.env.SOCIAL_TOKEN_ENCRYPTION_KEY || '',
+  // Where networks send the user back after they authorize. Must match the redirect URI registered
+  // in each developer app. Defaults to this server's own /api/social/connect/<platform>/callback.
+  socialRedirectBase: (
+    process.env.SOCIAL_REDIRECT_BASE ||
+    process.env.PUBLIC_URL ||
+    process.env.RENDER_EXTERNAL_URL ||
+    `http://localhost:${process.env.PORT || 4000}`
+  ).replace(/\/$/, ''),
+  // Where the "connected" callback page sends the user back to in the app.
+  socialFrontendUrl: process.env.SOCIAL_FRONTEND_URL || 'https://chatimall-frontend.vercel.app',
 };
 
 /** True only when the OPay merchant id and both keys are present — i.e. we can actually take an order. */
@@ -129,5 +144,12 @@ if (config.tiktokTokenEncryptionKey) {
   const encryptionKey = Buffer.from(config.tiktokTokenEncryptionKey, 'base64');
   if (encryptionKey.length !== 32) {
     throw new Error('TIKTOK_TOKEN_ENCRYPTION_KEY must be a base64-encoded 32-byte key.');
+  }
+}
+
+if (config.socialTokenEncryptionKey) {
+  const socialKey = Buffer.from(config.socialTokenEncryptionKey, 'base64');
+  if (socialKey.length !== 32) {
+    throw new Error('SOCIAL_TOKEN_ENCRYPTION_KEY must be a base64-encoded 32-byte key.');
   }
 }

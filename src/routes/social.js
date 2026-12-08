@@ -1,13 +1,218 @@
+import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import { Router } from 'express';
 import { requireAuth } from '../auth.js';
-import { SocialPost } from '../models.js';
+import { config } from '../config.js';
+import { SocialConnection, SocialOAuthState, SocialPost } from '../models.js';
 import { isOwnFileUrl, wrap } from '../util.js';
 import { PLATFORM_META, SOCIAL_PLATFORMS, SOCIAL_VIDEO_FORMATS, isPlatform } from '../social/platforms.js';
 import { platformConfigured, publishPostNow } from '../social/scheduler.js';
+import { getAdapter } from '../social/adapters/index.js';
+import { redirectUriFor, storeTokens } from '../social/connections.js';
+import { socialConnectionsEnabled } from '../social/crypto.js';
 
 const router = Router();
+
+const STATE_TTL_MS = 10 * 60 * 1000;
+const hashState = (state) => crypto.createHash('sha256').update(state).digest('hex');
+
+function callbackPage(res, ok, message) {
+  const title = ok ? 'Account connected' : 'Connection not completed';
+  res
+    .status(ok ? 200 : 400)
+    .type('html')
+    .send(
+      `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title><body style="font:16px system-ui;max-width:36rem;margin:12vh auto;padding:1rem;color:#17211b"><h1>${title}</h1><p>${message}</p><p><a href="${config.socialFrontendUrl}">Return to Chatimall</a></p></body></html>`
+    );
+}
+
+/**
+ * @openapi
+ * /api/social/connect/{platform}/callback:
+ *   get:
+ *     summary: OAuth redirect target that finishes linking a social account
+ *     tags: [Social]
+ *     security: []
+ *     parameters:
+ *       - in: path
+ *         name: platform
+ *         required: true
+ *         schema: { type: string, enum: [x, facebook, instagram, tiktok, linkedin, youtube, whatsapp] }
+ *       - in: query
+ *         name: code
+ *         schema: { type: string }
+ *       - in: query
+ *         name: state
+ *         required: true
+ *         schema: { type: string }
+ *       - in: query
+ *         name: error
+ *         schema: { type: string }
+ *     responses:
+ *       200: { description: The account was connected }
+ *       400: { description: Authorization was denied or could not be verified }
+ */
+router.get(
+  '/connect/:platform/callback',
+  wrap(async (req, res) => {
+    const { platform } = req.params;
+    const adapter = getAdapter(platform);
+    if (!adapter || adapter.noOAuth) return callbackPage(res, false, 'This network does not use account linking.');
+
+    const state = typeof req.query.state === 'string' ? req.query.state : '';
+    const stateRow = state
+      ? await SocialOAuthState.findOneAndDelete({
+          stateHash: hashState(state),
+          platformId: platform,
+          expiresAt: { $gt: new Date() },
+        })
+      : null;
+    if (!stateRow) return callbackPage(res, false, 'This connection request expired or could not be verified. Start again from Chatimall.');
+    if (req.query.error) return callbackPage(res, false, 'Authorization was cancelled or denied.');
+    const code = typeof req.query.code === 'string' ? req.query.code : '';
+    if (!code || code.length > 4096) return callbackPage(res, false, 'The network did not return a valid authorization code.');
+
+    try {
+      const tokens = await adapter.exchangeCode({
+        code,
+        redirectUri: redirectUriFor(platform),
+        pkce: stateRow.codeVerifier ? { verifier: stateRow.codeVerifier } : undefined,
+      });
+      const connection = await SocialConnection.findOneAndUpdate(
+        { user: stateRow.user, platformId: platform },
+        { $setOnInsert: { user: stateRow.user, platformId: platform, connectedAt: new Date() } },
+        { upsert: true, new: true, setDefaultsOnInsert: true }
+      );
+      await storeTokens(connection, tokens);
+
+      const info = await adapter.profile({ accessToken: tokens.accessToken, connection });
+      connection.externalAccountId = String(info.externalAccountId || '');
+      connection.displayName = String(info.displayName || '').slice(0, 120);
+      connection.avatarUrl = info.avatarUrl || null;
+      if (info.extra && typeof info.extra === 'object') connection.extra = { ...(connection.extra || {}), ...info.extra };
+      connection.updatedAt = new Date();
+      await connection.save();
+
+      return callbackPage(res, true, `Your ${adapter.label} account has been connected to Chatimall.`);
+    } catch (error) {
+      console.warn('[social] connect callback failed:', error.message);
+      return callbackPage(res, false, error.message || 'We could not complete the connection.');
+    }
+  })
+);
+
 router.use(requireAuth);
+
+/**
+ * @openapi
+ * /api/social/connections:
+ *   get:
+ *     summary: List the social accounts the signed-in user has connected
+ *     tags: [Social]
+ *     responses:
+ *       200: { description: One row per network with its connection status }
+ *       401: { $ref: '#/components/responses/Unauthorized' }
+ */
+router.get(
+  '/connections',
+  wrap(async (req, res) => {
+    const rows = await SocialConnection.find({ user: req.userId })
+      .select('platformId displayName avatarUrl connectedAt')
+      .lean();
+    const byPlatform = new Map(rows.map((row) => [row.platformId, row]));
+    res.json(
+      SOCIAL_PLATFORMS.map((id) => {
+        const adapter = getAdapter(id);
+        const row = byPlatform.get(id);
+        return {
+          platform_id: id,
+          label: PLATFORM_META[id].label,
+          available: Boolean(adapter?.configured?.()),
+          supports_linking: Boolean(adapter && !adapter.noOAuth),
+          connected: Boolean(row),
+          display_name: row?.displayName || '',
+          avatar_url: row?.avatarUrl || null,
+          connected_at: row?.connectedAt ? new Date(row.connectedAt).toISOString() : null,
+        };
+      })
+    );
+  })
+);
+
+/**
+ * @openapi
+ * /api/social/connect/{platform}/authorize:
+ *   post:
+ *     summary: Begin linking a social account; returns the network's authorization URL to open
+ *     tags: [Social]
+ *     parameters:
+ *       - in: path
+ *         name: platform
+ *         required: true
+ *         schema: { type: string, enum: [x, facebook, instagram, tiktok, linkedin, youtube, whatsapp] }
+ *     responses:
+ *       200: { description: The authorization URL and the redirect URI it uses }
+ *       400: { description: This network does not use account linking }
+ *       401: { $ref: '#/components/responses/Unauthorized' }
+ *       404: { description: Unknown platform }
+ *       503: { description: The network or the token store is not configured on this server }
+ */
+router.post(
+  '/connect/:platform/authorize',
+  wrap(async (req, res) => {
+    const { platform } = req.params;
+    const adapter = getAdapter(platform);
+    if (!adapter) return res.status(404).json({ error: 'NOT_FOUND' });
+    if (adapter.noOAuth) {
+      return res.status(400).json({ error: 'NO_LINKING', message: `${adapter.label} does not use account linking.` });
+    }
+    if (!socialConnectionsEnabled()) return res.status(503).json({ error: 'TOKEN_STORE_NOT_CONFIGURED' });
+    if (!adapter.configured()) {
+      return res.status(503).json({ error: 'NOT_CONFIGURED', message: `${adapter.label} is not configured on this server yet.` });
+    }
+
+    const state = crypto.randomBytes(32).toString('hex');
+    const pkce = adapter.usesPkce ? adapter.newPkce() : null;
+    await SocialOAuthState.create({
+      stateHash: hashState(state),
+      user: req.userId,
+      platformId: platform,
+      codeVerifier: pkce?.verifier || null,
+      expiresAt: new Date(Date.now() + STATE_TTL_MS),
+    });
+
+    const redirectUri = redirectUriFor(platform);
+    const { url } = adapter.authorizeUrl({
+      state,
+      redirectUri,
+      pkce: pkce ? { challenge: pkce.challenge, method: pkce.method } : undefined,
+    });
+    res.json({ authorization_url: url, redirect_uri: redirectUri });
+  })
+);
+
+/**
+ * @openapi
+ * /api/social/connections/{platform}:
+ *   delete:
+ *     summary: Unlink a social account from the signed-in user
+ *     tags: [Social]
+ *     parameters:
+ *       - in: path
+ *         name: platform
+ *         required: true
+ *         schema: { type: string, enum: [x, facebook, instagram, tiktok, linkedin, youtube, whatsapp] }
+ *     responses:
+ *       200: { description: The account was unlinked }
+ *       401: { $ref: '#/components/responses/Unauthorized' }
+ */
+router.delete(
+  '/connections/:platform',
+  wrap(async (req, res) => {
+    await SocialConnection.deleteOne({ user: req.userId, platformId: req.params.platform });
+    res.json({ ok: true });
+  })
+);
 
 const EDITABLE = ['draft', 'scheduled'];
 
