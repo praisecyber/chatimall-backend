@@ -2,7 +2,7 @@ import { XMLBuilder, XMLParser, XMLValidator } from 'fast-xml-parser';
 
 export const DEFAULT_BRANDING = Object.freeze({
   appName: 'Chatimall',
-  tagline: 'Say it. Grow it.',
+  tagline: 'THE SOCIAL NETWORKS',
   logoUrl: '',
   splashUrl: '',
 });
