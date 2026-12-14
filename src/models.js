@@ -127,7 +127,9 @@ const conversationSchema = new Schema({
   createdAt: { type: Date, default: Date.now },
 });
 conversationSchema.index({ members: 1, lastMessageAt: -1 });
-conversationSchema.index({ members: 1, archivedBy: 1, lastMessageAt: -1 });
+// Do NOT add an index covering both `members` and `archivedBy`: both are arrays, and MongoDB
+// cannot index parallel arrays — every conversation insert fails with "cannot index parallel
+// arrays". The chat list filters `archivedBy` as a plain predicate on top of the members index.
 conversationSchema.index({ channel: 1 }, { unique: true, sparse: true });
 
 const messageSchema = new Schema({
