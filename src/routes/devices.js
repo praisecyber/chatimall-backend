@@ -4,11 +4,11 @@ import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { DeviceLinkRequest, DeviceToken, LinkedDevice, User } from '../models.js';
 import { requireAuth, signToken } from '../auth.js';
+import { DEVICE_LIMIT, openDeviceSession } from '../sessions.js';
 import { disconnectLinkedDevice, disconnectPrimarySession } from '../realtime.js';
 import { wrap } from '../util.js';
 
 const router = Router();
-const LINKED_DEVICE_LIMIT = 5;
 const LINK_LIFETIME_MS = 2 * 60 * 1000;
 const hashLinkSecret = (secret) => crypto.createHash('sha256').update(secret).digest('hex');
 const startLinkLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false });
@@ -115,49 +115,31 @@ async function approveDeviceLink(req, res, request) {
     return res.status(401).json({ error: 'UNAUTHORIZED' });
   }
 
-  const deviceId = new mongoose.Types.ObjectId();
-  const reservation = await User.updateOne(
-    {
-      _id: req.userId,
-      $expr: { $lt: [{ $size: { $ifNull: ['$linkedDeviceIds', []] } }, LINKED_DEVICE_LIMIT] },
-    },
-    { $addToSet: { linkedDeviceIds: deviceId } }
-  );
-  if (!reservation.modifiedCount) {
-    await DeviceLinkRequest.updateOne({ _id: request._id }, { $set: { status: 'pending' } });
-    return res.status(409).json({ error: 'DEVICE_LIMIT', message: 'You can link up to five devices. Unlink a device first.' });
-  }
-
   const fallbackName = request.platform === 'android' ? 'Android device' : 'Web browser';
   const name = String(req.body?.name ?? '').trim().slice(0, 80) || fallbackName;
+  const device = await openDeviceSession(req.userId, { platform: request.platform, name });
   try {
-    await LinkedDevice.create({
-      _id: deviceId,
-      user: req.userId,
-      name,
-      platform: request.platform,
-    });
     const approved = await DeviceLinkRequest.updateOne(
       { _id: request._id, status: 'approving', expiresAt: { $gt: new Date() } },
       {
         $set: {
           status: 'approved',
           user: req.userId,
-          linkedDevice: deviceId,
+          linkedDevice: device.id,
           expiresAt: new Date(Date.now() + LINK_LIFETIME_MS),
         },
       }
     );
     if (!approved.modifiedCount) {
-      await LinkedDevice.deleteOne({ _id: deviceId });
-      await User.updateOne({ _id: req.userId }, { $pull: { linkedDeviceIds: deviceId } });
+      await LinkedDevice.deleteOne({ _id: device.id });
+      await User.updateOne({ _id: req.userId }, { $pull: { linkedDeviceIds: device.id } });
       return res.status(404).json({ error: 'LINK_EXPIRED', message: 'This QR code has expired. Start a new link request.' });
     }
   } catch (error) {
-    await LinkedDevice.deleteOne({ _id: deviceId }).catch((cleanupError) => {
+    await LinkedDevice.deleteOne({ _id: device.id }).catch((cleanupError) => {
       console.error('Could not remove a partially created linked device', cleanupError);
     });
-    await User.updateOne({ _id: req.userId }, { $pull: { linkedDeviceIds: deviceId } }).catch((cleanupError) => {
+    await User.updateOne({ _id: req.userId }, { $pull: { linkedDeviceIds: device.id } }).catch((cleanupError) => {
       console.error('Could not release linked-device capacity after pairing failed', cleanupError);
     });
     await DeviceLinkRequest.updateOne(
@@ -168,7 +150,7 @@ async function approveDeviceLink(req, res, request) {
     });
     throw error;
   }
-  return res.json({ ok: true, name });
+  return res.json({ ok: true, name: device.name });
 }
 
 /**
@@ -191,7 +173,6 @@ async function approveDeviceLink(req, res, request) {
  *     responses:
  *       200: { description: Device linked }
  *       404: { description: Pairing request is invalid or expired }
- *       409: { description: Maximum of five linked devices reached }
  */
 router.post(
   '/link/approve',
@@ -230,7 +211,6 @@ router.post(
  *     responses:
  *       200: { description: Device linked }
  *       404: { description: Pairing code is invalid or expired }
- *       409: { description: Maximum of five linked devices reached }
  *       429: { description: Pairing code attempts rate limit reached }
  */
 router.post(
@@ -296,8 +276,8 @@ router.get(
         last_seen_at: device.lastSeenAt,
         current: String(device._id) === req.linkedDeviceId,
       })),
-      limit: LINKED_DEVICE_LIMIT,
-      remaining: Math.max(0, LINKED_DEVICE_LIMIT - devices.length),
+      limit: DEVICE_LIMIT,
+      remaining: Math.max(0, DEVICE_LIMIT - devices.length),
     });
   })
 );
