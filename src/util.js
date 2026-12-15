@@ -47,6 +47,44 @@ export function publicEncryptionKeyId(value) {
   return crypto.createHash('sha256').update(`${value.crv}:${value.x}:${value.y}`).digest('base64');
 }
 
+/**
+ * Every device key an account has published. Newer builds publish a bundle
+ * `{ ...jwk, devices: [{ id, jwk }] }` so several signed-in devices can read a message; older
+ * builds published only a bare JWK. Mirrors the client's `normalizePublicKeys`.
+ */
+export function publicEncryptionKeyIds(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
+  const devices = Array.isArray(value.devices) ? value.devices : null;
+  const candidates = devices ? devices.map((entry) => entry?.jwk) : [value];
+  const ids = [];
+  for (const jwk of candidates) {
+    const id = publicEncryptionKeyId(jwk);
+    if (id) ids.push(id);
+  }
+  return ids;
+}
+
+/**
+ * True when the wrapped-key boxes address exactly the members' published devices: every box names a
+ * known device of one of `members`, every member owns at least one box (nobody is locked out), and
+ * no device is wrapped twice. An account signed in on several devices legitimately owns several
+ * boxes, so this can never be a fixed count.
+ */
+export function boxesCoverMembers(members, boxes) {
+  const ownerByKid = new Map();
+  for (const member of members) {
+    for (const kid of publicEncryptionKeyIds(member.publicKey)) ownerByKid.set(kid, String(member._id));
+  }
+  const seen = new Set();
+  const covered = new Set();
+  for (const box of boxes) {
+    if (seen.has(box.kid) || !ownerByKid.has(box.kid)) return false;
+    seen.add(box.kid);
+    covered.add(ownerByKid.get(box.kid));
+  }
+  return members.length > 0 && members.every((member) => covered.has(String(member._id)));
+}
+
 export function previewOf(type, body) {
   switch (type) {
     case 'text': return String(body).slice(0, 80);

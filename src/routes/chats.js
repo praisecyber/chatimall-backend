@@ -4,7 +4,7 @@ import { Conversation, Message, User } from '../models.js';
 import { requireAuth } from '../auth.js';
 import { emitToUsers, isOnline } from '../realtime.js';
 import { notifyUser } from '../push.js';
-import { isOwnFileUrl, normalizePhone, previewOf, publicEncryptionKeyId, wrap } from '../util.js';
+import { boxesCoverMembers, isOwnFileUrl, normalizePhone, previewOf, wrap } from '../util.js';
 import { loadConversation, serialize, startDirectConversation } from './_shared.js';
 import { processVoiceNote, translateForUser } from '../translate.js';
 
@@ -119,23 +119,20 @@ router.post(
         return res.status(400).json({ error: 'INVALID_ENCRYPTED_MESSAGE' });
       }
       const legacyPayload = payload?.v === 2 && payload?.alg === 'ECDH-AES-GCM'
-        && type === 'text' && Array.isArray(payload.boxes) && payload.boxes.length === 2;
+        && type === 'text' && Array.isArray(payload.boxes) && payload.boxes.length >= 1;
       const currentPayload = payload?.v === 3 && payload?.alg === 'ECDH-AES-GCM'
         && payload.contextId === String(conv._id)
         && (type === 'text'
           ? typeof payload.iv === 'string' && typeof payload.ct === 'string'
           : payload.purpose === 'media' && typeof payload.iv === 'string' && typeof payload.mimeType === 'string')
-        && Array.isArray(payload.boxes) && payload.boxes.length === 2
+        && Array.isArray(payload.boxes) && payload.boxes.length >= 1
         && payload.boxes.every((box) => typeof box.kid === 'string' && box.eph && typeof box.wrapIv === 'string' && typeof box.wrappedKey === 'string');
       if (!legacyPayload && !currentPayload) {
         return res.status(400).json({ error: 'INVALID_ENCRYPTED_MESSAGE' });
       }
+      // One box per published *device* (multi-device), so the count varies: check coverage instead.
       const users = await User.find({ _id: { $in: conv.members } }).select('publicKey').lean();
-      const expectedKids = new Set(users.map((user) => publicEncryptionKeyId(user.publicKey)).filter(Boolean));
-      const providedKids = payload.boxes.map((box) => box.kid);
-      if (expectedKids.size !== 2 || providedKids.length !== expectedKids.size
-        || new Set(providedKids).size !== providedKids.length
-        || providedKids.some((kid) => !expectedKids.has(kid))) {
+      if (!boxesCoverMembers(users, payload.boxes)) {
         return res.status(400).json({ error: 'INVALID_ENCRYPTED_RECIPIENTS' });
       }
     }

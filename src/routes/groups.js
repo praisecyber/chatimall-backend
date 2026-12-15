@@ -4,7 +4,7 @@ import { Conversation, Message, User } from '../models.js';
 import { requireAuth } from '../auth.js';
 import { emitToUser, emitToUsers } from '../realtime.js';
 import { notifyUser } from '../push.js';
-import { isOwnFileUrl, previewOf, publicEncryptionKeyId, wrap } from '../util.js';
+import { boxesCoverMembers, isOwnFileUrl, previewOf, wrap } from '../util.js';
 import { serialize } from './_shared.js';
 
 const router = Router();
@@ -200,16 +200,14 @@ router.post(
       }
       if (payload?.v !== 3 || payload?.alg !== 'ECDH-AES-GCM' || payload.contextId !== String(g._id)
         || typeof payload.iv !== 'string' || typeof payload.ct !== 'string'
-        || !Array.isArray(payload.boxes) || payload.boxes.length !== g.members.length
+        || !Array.isArray(payload.boxes)
         || !payload.boxes.every((box) => typeof box.kid === 'string' && box.eph && typeof box.wrapIv === 'string' && typeof box.wrappedKey === 'string')) {
         return res.status(400).json({ error: 'INVALID_ENCRYPTED_MESSAGE' });
       }
+      // One box per published *device*, so a member signed in on several devices owns several
+      // boxes: require at least one box per member and reject any key we don't recognise.
       const users = await User.find({ _id: { $in: g.members } }).select('publicKey').lean();
-      const expectedKids = new Set(users.map((user) => publicEncryptionKeyId(user.publicKey)).filter(Boolean));
-      const providedKids = payload.boxes.map((box) => box.kid);
-      if (expectedKids.size !== g.members.length || providedKids.length !== expectedKids.size
-        || new Set(providedKids).size !== providedKids.length
-        || providedKids.some((kid) => !expectedKids.has(kid))) {
+      if (!boxesCoverMembers(users, payload.boxes)) {
         return res.status(400).json({ error: 'INVALID_ENCRYPTED_RECIPIENTS' });
       }
     }
