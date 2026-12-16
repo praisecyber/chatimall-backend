@@ -12,6 +12,7 @@ import {
   Call,
   Listing,
   AppConfig,
+  DEFAULT_WELCOME_MESSAGE,
 } from '../models.js';
 import { wrap } from '../util.js';
 import { getIo, emitToUsers } from '../realtime.js';
@@ -47,7 +48,7 @@ async function getOrCreateAppConfig() {
       fileSharingLimitMb: 50,
       voiceInputEnabled: true,
       callsEnabled: true,
-      systemWelcomeMessage: 'Welcome to Chatimall! Connect, chat, and trade seamlessly.',
+      systemWelcomeMessage: DEFAULT_WELCOME_MESSAGE,
       maintenanceMode: false,
       maintenanceNotice: 'Chatimall is currently undergoing scheduled maintenance.',
       bannedWords: ['scam', 'phishing', 'fraud', 'bvn hack', 'bank pin'],
@@ -929,7 +930,7 @@ router.patch(
     if (typeof fileSharingLimitMb === 'number') cfg.fileSharingLimitMb = Math.max(1, Math.min(500, fileSharingLimitMb));
     if (typeof voiceInputEnabled === 'boolean') cfg.voiceInputEnabled = voiceInputEnabled;
     if (typeof callsEnabled === 'boolean') cfg.callsEnabled = callsEnabled;
-    if (typeof systemWelcomeMessage === 'string') cfg.systemWelcomeMessage = systemWelcomeMessage.slice(0, 300);
+    if (typeof systemWelcomeMessage === 'string') cfg.systemWelcomeMessage = systemWelcomeMessage.slice(0, 2000);
     if (typeof maintenanceMode === 'boolean') cfg.maintenanceMode = maintenanceMode;
     if (typeof maintenanceNotice === 'string') cfg.maintenanceNotice = maintenanceNotice.slice(0, 300);
     if (Array.isArray(bannedWords)) cfg.bannedWords = bannedWords.map((w) => String(w).trim().toLowerCase()).filter(Boolean);

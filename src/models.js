@@ -59,9 +59,13 @@ const userSchema = new Schema(
       importedAt: { type: Date, default: Date.now },
     }],
     settings: { type: userSettingsSchema, default: () => ({}) },
+    assistant: { type: Boolean, default: false }, // the single Chatimall Assistant account
+    welcomeMessageSentAt: { type: Date, default: null }, // set once, when the assistant greets a new account
   },
   { timestamps: { createdAt: true, updatedAt: false } }
 );
+// Partial index: only the assistant is indexed, so at most one account can ever claim the flag.
+userSchema.index({ assistant: 1 }, { unique: true, partialFilterExpression: { assistant: true } });
 
 const emailOtpSchema = new Schema({
   email: { type: String, required: true, lowercase: true, trim: true },
@@ -423,12 +427,24 @@ socialOAuthStateSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 export const SocialConnection = model('SocialConnection', socialConnectionSchema);
 export const SocialOAuthState = model('SocialOAuthState', socialOAuthStateSchema);
 
+/** The welcome the Chatimall Assistant sends a new account. Replaceable in Admin -> System settings. */
+export const DEFAULT_WELCOME_MESSAGE = `Welcome to Chatimall, {name}!
+
+I'm your Chatimall Assistant. Here is how to get started:
+- Chat one-to-one, end-to-end encrypted
+- Create a group or join a friend's
+- Follow channels to keep up with updates
+- Buy and sell in the Marketplace
+- Watch videos together in the Watch tab
+
+Reply here any time and I'll point you in the right direction.`;
+
 const appConfigSchema = new Schema({
   key: { type: String, required: true, unique: true },
   fileSharingLimitMb: { type: Number, default: 50 },
   voiceInputEnabled: { type: Boolean, default: true },
   callsEnabled: { type: Boolean, default: true },
-  systemWelcomeMessage: { type: String, default: 'Welcome to Chatimall! Connect, chat, and trade seamlessly.' },
+  systemWelcomeMessage: { type: String, default: DEFAULT_WELCOME_MESSAGE },
   maintenanceMode: { type: Boolean, default: false },
   maintenanceNotice: { type: String, default: 'Chatimall is currently undergoing scheduled maintenance.' },
   bannedWords: { type: [String], default: ['scam', 'phishing', 'fraud', 'bvn hack', 'bank pin'] },
