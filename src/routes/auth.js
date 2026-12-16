@@ -6,6 +6,7 @@ import { EmailOtp, User } from '../models.js';
 import { signToken } from '../auth.js';
 import { openDeviceSession } from '../sessions.js';
 import { sendWelcomeMessage } from '../assistant.js';
+import { ensureSupportChat } from '../support.js';
 import { sendEmailOtp } from '../email.js';
 import { privateProfileJson, serialize } from './_shared.js';
 import { hashOtp, normalizeEmail, normalizePhone, phoneEmailAccountConflict, safeEqual, wrap } from '../util.js';
@@ -204,6 +205,8 @@ router.post(
     await user.save();
     const device = await openDeviceSession(user._id, { platform: req.body?.platform, name: req.body?.device_name });
     await EmailOtp.deleteMany({ phone, purpose: 'phone-recovery' });
+    // Every sign-in makes sure the 24/7 support chat exists, so accounts created before this feature get one too.
+    void ensureSupportChat(user._id);
     return res.json({ token: signToken(user._id, device.id), user: privateProfileJson(user) });
   })
 );
@@ -420,6 +423,8 @@ router.post(
     const device = await openDeviceSession(user._id, { platform: req.body?.platform, name: req.body?.device_name });
     await EmailOtp.deleteMany({ phone, purpose: 'phone-login' });
     if (isNewAccount) void sendWelcomeMessage(user._id);
+    // Every sign-in makes sure the 24/7 support chat exists, so accounts created before this feature get one too.
+    void ensureSupportChat(user._id);
     return res.json({ token: signToken(user._id, device.id), user: privateProfileJson(user) });
   })
 );
@@ -577,6 +582,8 @@ router.post(
     const device = await openDeviceSession(user._id, { platform: req.body?.platform, name: req.body?.device_name });
     await EmailOtp.deleteMany({ email, purpose: 'login' });
     if (isNewAccount) void sendWelcomeMessage(user._id);
+    // Every sign-in makes sure the 24/7 support chat exists, so accounts created before this feature get one too.
+    void ensureSupportChat(user._id);
     return res.json({ token: signToken(user._id, device.id), user: privateProfileJson(updatedUser) });
   })
 );

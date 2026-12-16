@@ -7,6 +7,7 @@ import { notifyUser } from '../push.js';
 import { boxesCoverMembers, isOwnFileUrl, normalizePhone, previewOf, wrap } from '../util.js';
 import { loadConversation, serialize, startDirectConversation } from './_shared.js';
 import { processVoiceNote, translateForUser } from '../translate.js';
+import { handleSupportMessage } from '../support.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -39,10 +40,14 @@ router.get(
           other_phone: other.phone,
           other_avatar: other.avatarUrl ?? null,
           other_public_key: other.publicKey ?? null,
-          // online people are reported as "seen just now" so the app can show the green dot
-          other_last_seen: other.settings?.privacy?.lastSeen === 'Nobody'
-            ? new Date(0).toISOString()
-            : isOnline(otherId) ? new Date().toISOString() : new Date(other.lastSeen).toISOString(),
+          other_is_support: other.support === true,
+          // online people are reported as "seen just now" so the app can show the green dot;
+          // the 24/7 support account is always "online".
+          other_last_seen: other.support
+            ? new Date().toISOString()
+            : other.settings?.privacy?.lastSeen === 'Nobody'
+              ? new Date(0).toISOString()
+              : isOnline(otherId) ? new Date().toISOString() : new Date(other.lastSeen).toISOString(),
           last_message_at: new Date(c.lastMessageAt).toISOString(),
           last_message_preview: c.lastMessagePreview,
           unread,
@@ -105,9 +110,18 @@ router.post(
     const { type = 'text', body = '', media_url: mediaUrl = null, duration_secs: duration = null } = req.body ?? {};
 
     if (!TYPES.includes(type)) return res.status(400).json({ error: 'INVALID_TYPE' });
+    // The 24/7 support chat is answered by the server, so it is the one conversation allowed to
+    // carry a plaintext text message. Every other chat must stay end-to-end encrypted.
+    let supportPeerId = null;
+    if (!conv.isGroup && conv.members.length === 2) {
+      const otherId = conv.members.map(String).find((id) => id !== me);
+      const other = otherId ? await User.findById(otherId).select('support').lean() : null;
+      if (other?.support) supportPeerId = otherId;
+    }
     const encrypted = req.body?.encrypted === true;
     const mediaKey = req.body?.media_key;
-    if (!encrypted) return res.status(400).json({ error: 'ENCRYPTION_REQUIRED' });
+    const plainSupportText = Boolean(supportPeerId) && type === 'text' && !encrypted;
+    if (!encrypted && !plainSupportText) return res.status(400).json({ error: 'ENCRYPTION_REQUIRED' });
     const text = String(body).trim();
     if (text.length > 16000) return res.status(413).json({ error: 'MESSAGE_TOO_LONG' });
     if (type === 'text' && !text) return res.status(400).json({ error: 'EMPTY' });
@@ -170,6 +184,7 @@ router.post(
 
     const sender = await User.findById(me).lean();
     for (const uid of others) {
+      if (uid === supportPeerId) continue; // the support bot has no devices to notify
       if (!isOnline(uid)) {
         void notifyUser(uid, {
           title: sender?.name || `+${sender?.phone}`,
@@ -179,6 +194,9 @@ router.post(
         });
       }
     }
+    // The 24/7 support account answers after this response has been sent to the member.
+    if (plainSupportText) void handleSupportMessage(conv._id, me, text);
+
     res.status(201).json(json);
   })
 );

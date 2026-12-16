@@ -61,11 +61,14 @@ const userSchema = new Schema(
     settings: { type: userSettingsSchema, default: () => ({}) },
     assistant: { type: Boolean, default: false }, // the single Chatimall Assistant account
     welcomeMessageSentAt: { type: Date, default: null }, // set once, when the assistant greets a new account
+    support: { type: Boolean, default: false }, // the single Chatimall Support (24/7) account
   },
   { timestamps: { createdAt: true, updatedAt: false } }
 );
 // Partial index: only the assistant is indexed, so at most one account can ever claim the flag.
 userSchema.index({ assistant: 1 }, { unique: true, partialFilterExpression: { assistant: true } });
+// Same trick for the support account: at most one account can ever claim the flag.
+userSchema.index({ support: 1 }, { unique: true, partialFilterExpression: { support: true } });
 
 const emailOtpSchema = new Schema({
   email: { type: String, required: true, lowercase: true, trim: true },
@@ -438,6 +441,13 @@ I'm your Chatimall Assistant. Here is how to get started:
 - Watch videos together in the Watch tab
 
 Reply here any time and I'll point you in the right direction.`;
+
+/** The opening message the 24/7 Chatimall Support account posts when a member's support chat is opened. */
+export const DEFAULT_SUPPORT_GREETING = `Hi {name}, welcome to Chatimall Support 👋
+
+I'm here 24/7 to answer questions about your account, encryption, groups, channels, the Marketplace and the Watch tab. Just type your question below.
+
+If I can't help, say "I need a human" and I'll open a ticket for our team — they'll follow up here.`;
 
 const appConfigSchema = new Schema({
   key: { type: String, required: true, unique: true },

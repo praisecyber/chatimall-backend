@@ -133,6 +133,12 @@ export const config = {
   ).replace(/\/$/, ''),
   // Where the "connected" callback page sends the user back to in the app.
   socialFrontendUrl: process.env.SOCIAL_FRONTEND_URL || 'https://chatimall-frontend.vercel.app',
+  // ---- 24/7 Support assistant (optional) ----
+  // Google AI Studio (Gemini) API key. Empty is fine: the support chat still greets the member,
+  // escalates to a human ticket, and tells them the team will follow up — it just can't answer
+  // questions automatically. Set GEMINI_API_KEY in the Render Environment tab to enable replies.
+  geminiApiKey: process.env.GEMINI_API_KEY || '',
+  geminiModel: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
 };
 
 /** True only when the OPay merchant id and both keys are present — i.e. we can actually take an order. */
